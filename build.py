@@ -241,6 +241,16 @@ CREATE TABLE senses (
 """
 
 
+# Kanji forms that don't make a word "written in kanji" (JMdict ke_inf).
+IRREGULAR_KANJI = {
+    "search-only kanji form",
+    "rarely used kanji form",
+    "word containing out-dated kanji or kanji usage",
+    "word containing irregular kanji usage",
+    "irregular okurigana usage",
+}
+
+
 def build_tokens(upstream, path, meta):
     db = _new_db(path, TOKENS_SCHEMA)
     ranks = {int(k): v for k, v in upstream.execute("SELECT entry_id, rank FROM freq_rank")}
@@ -273,11 +283,15 @@ def build_tokens(upstream, path, meta):
             reading = "|".join(k["text"] for k in (normal or applicable)) or None
             forms.append((kanji["text"], eid, 0, 1 if kanji["priority"] else 0, reading))
         # A kana form counts as common only when it has a priority marker and
-        # the word is really written in kana: the entry has no kanji form, or
-        # one of its senses is marked "usually written using kana alone".
-        # Otherwise the reading of a kanji word (しそう for 思想) would outrank
-        # the right split of 美味しそう.
-        usually_kana = not entry["kanji"] or any(
+        # the word is really written in kana: the entry has no regular kanji
+        # form, or one of its senses is marked "usually written using kana
+        # alone". Otherwise the reading of a kanji word (しそう for 思想) would
+        # outrank the right split of 美味しそう. Search-only, rare, outdated and
+        # irregular kanji forms don't count: the particle の is listed with the
+        # search-only forms 乃 and 之 and must not lose to 野 (の, "field").
+        usually_kana = not any(
+            not IRREGULAR_KANJI.intersection(kanji["info"]) for kanji in entry["kanji"]
+        ) or any(
             "word usually written using kana alone" in sense["misc"]
             for sense in entry["senses"]
         )
@@ -449,6 +463,14 @@ def verify(out_dir):
         if not rows or not rows[0][1].startswith("たべる") or "v1" not in rows[0][2]:
             sys.exit(f"tokens: unexpected 食べる rows: {rows}")
         taberu = rows[0][0]
+        # The particle の must be a common kana form (its kanji forms are
+        # search-only), or it loses to 野 in the client's ranking.
+        particle = tokens.execute(
+            "SELECT count(*) FROM forms f JOIN entries e ON e.id = f.entry_id "
+            "WHERE f.text = 'の' AND f.common = 1 AND e.pos LIKE 'prt%'"
+        ).fetchone()[0]
+        if particle != 1:
+            sys.exit("tokens: the particle の is not a common kana form")
         if tokens.execute("SELECT count(*) FROM entries").fetchone()[0] < 200000:
             sys.exit("tokens: too few entries")
         for name, needle in (("gloss-en", "to eat"), ("gloss-zh-Hans", "吃"), ("gloss-zh-Hant", "吃")):

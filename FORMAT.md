@@ -70,8 +70,10 @@ CREATE INDEX forms_text ON forms (text);
   tier. It is not a frequency ranking; use it only to break ties.
 - `forms`: one row per written form (`kana = 0`) and per kana reading
   (`kana = 1`). `common = 1` when the form has a JMdict priority marker;
-  for a kana form, only when the entry has no kanji form or one of its senses
-  is marked "word usually written using kana alone".
+  for a kana form, only when the entry has no regular kanji form or one of
+  its senses is marked "word usually written using kana alone". Search-only,
+  rarely used, outdated and irregular kanji forms are not regular (the
+  particle の is listed with the search-only forms 乃 and 之).
 - `forms.reading`: for a kanji form, the kana readings that apply to it,
   joined with `|`, the usual one first (search-only readings are left out
   unless there is no other). NULL for kana forms.
