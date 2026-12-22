@@ -1,0 +1,70 @@
+name: Build dictionary packs
+
+on:
+  schedule:
+    # Monthly. Upstream publishes about once a month; EDRDG's licence asks
+    # applications using JMdict to keep the data reasonably current.
+    - cron: "23 4 3 * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if the latest upstream release was already built
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Plan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: python3 build.py plan $FORCE | tee -a "$GITHUB_OUTPUT"
+
+      - name: Download upstream
+        if: steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
+          UPSTREAM_SHA256: ${{ steps.plan.outputs.upstream_sha256 }}
+        run: |
+          gh release download "$UPSTREAM_TAG" -R tomoshi-app/tomoshi-dict-data \
+            -p tomoshi-dict-open.db.zst -D upstream
+          echo "$UPSTREAM_SHA256  upstream/tomoshi-dict-open.db.zst" | sha256sum -c -
+
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          zstd --version || (sudo apt-get update && sudo apt-get install -y zstd)
+          python3 build.py build upstream/tomoshi-dict-open.db.zst out \
+            --upstream-tag "$UPSTREAM_TAG" --version "$VERSION"
+          python3 build.py verify out
+
+      - name: Release
+        if: steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          # The upstream file is archived unchanged, so every build can be
+          # reproduced after upstream drops its old releases.
+          cp upstream/tomoshi-dict-open.db.zst out/
+          (cd out && sha256sum tomoshi-dict-open.db.zst > tomoshi-dict-open.db.zst.sha256)
+          gh release create "$TAG" --title "$VERSION" --notes-file out/release-notes.md --latest \
+            out/tokens-*.sqlite.zst out/gloss-*.sqlite.zst out/manifest-1.json \
+            out/tomoshi-dict-open.db.zst out/tomoshi-dict-open.db.zst.sha256

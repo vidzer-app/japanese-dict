@@ -1,0 +1,5 @@
+/out/
+/upstream/
+*.sqlite
+*.zst
+__pycache__/
